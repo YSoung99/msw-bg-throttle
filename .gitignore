@@ -1,0 +1,4 @@
+msw-bg-throttle
+*.log
+*.plist
+.DS_Store

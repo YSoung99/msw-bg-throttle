@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-label="Apple M4 실측 비교">
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="8" y="8" width="944" height="394" rx="18" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="480" y="50" text-anchor="middle" class="font" fill="#f8fafc" font-size="22" font-weight="700">Apple M4 실측 비교 (백그라운드 상태 · 2초 샘플)</text>
+  <text x="480" y="75" text-anchor="middle" class="font" fill="#94a3b8" font-size="13">백그라운드 전환 시 P-코어에서 저전력 E-코어로 이동해 명령어 처리량과 클럭 수가 절반 이하로 떨어집니다</text>
+
+  <!-- Legend -->
+  <rect x="312" y="92" width="14" height="14" rx="3" fill="#64748b"/>
+  <text x="334" y="104" class="font" fill="#cbd5e1" font-size="13">기본 상태 (PRI 97)</text>
+  <rect x="498" y="92" width="14" height="14" rx="3" fill="#10b981"/>
+  <text x="520" y="104" class="font" fill="#6ee7b7" font-size="13" font-weight="700">taskpolicy -b 절전 적용 (PRI 4)</text>
+
+  <!-- Row 1: INSTRS -->
+  <rect x="40" y="122" width="880" height="58" rx="10" fill="#131c2e" stroke="#1e293b" stroke-width="1"/>
+  <text x="58" y="147" class="font" fill="#f8fafc" font-size="14" font-weight="700">명령어 실행량 (INSTRS)</text>
+  <text x="58" y="167" class="font" fill="#94a3b8" font-size="12">2초당 CPU 명령어 처리 수</text>
+
+  <!-- Bar background track -->
+  <rect x="260" y="132" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="132" width="440" height="14" rx="7" fill="#64748b"/>
+  <text x="714" y="144" class="font" fill="#cbd5e1" font-size="12.5" font-weight="600">평균 478억 회 (456억~499억)</text>
+
+  <rect x="260" y="154" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="154" width="148" height="14" rx="7" fill="#10b981"/>
+  <text x="420" y="166" class="font" fill="#6ee7b7" font-size="12.5" font-weight="700">평균 161억 회 (약 66% ↓)</text>
+
+  <!-- Row 2: CYCLES -->
+  <rect x="40" y="190" width="880" height="58" rx="10" fill="#131c2e" stroke="#1e293b" stroke-width="1"/>
+  <text x="58" y="215" class="font" fill="#f8fafc" font-size="14" font-weight="700">CPU 클럭 수 (CYCLES)</text>
+  <text x="58" y="235" class="font" fill="#94a3b8" font-size="12">2초당 소모 클럭 수</text>
+
+  <rect x="260" y="200" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="200" width="440" height="14" rx="7" fill="#64748b"/>
+  <text x="714" y="212" class="font" fill="#cbd5e1" font-size="12.5" font-weight="600">평균 140억 회 (135억~145억)</text>
+
+  <rect x="260" y="222" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="222" width="194" height="14" rx="7" fill="#10b981"/>
+  <text x="466" y="234" class="font" fill="#6ee7b7" font-size="12.5" font-weight="700">평균 61.6억 회 (약 56% ↓)</text>
+
+  <!-- Row 3: PRI -->
+  <rect x="40" y="258" width="880" height="58" rx="10" fill="#131c2e" stroke="#1e293b" stroke-width="1"/>
+  <text x="58" y="283" class="font" fill="#f8fafc" font-size="14" font-weight="700">커널 우선순위 (PRI)</text>
+  <text x="58" y="303" class="font" fill="#94a3b8" font-size="12">macOS 스케줄러 우선순위</text>
+
+  <rect x="260" y="268" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="268" width="440" height="14" rx="7" fill="#64748b"/>
+  <text x="714" y="280" class="font" fill="#cbd5e1" font-size="12.5" font-weight="600">97 (일반 고성능 우선순위)</text>
+
+  <rect x="260" y="290" width="440" height="14" rx="7" fill="#1e293b"/>
+  <rect x="260" y="290" width="24" height="14" rx="7" fill="#10b981"/>
+  <text x="296" y="302" class="font" fill="#6ee7b7" font-size="12.5" font-weight="700">4 (E-코어 전용 · 최저 우선순위)</text>
+
+  <!-- Bottom Summary Cards -->
+  <rect x="40" y="332" width="280" height="52" rx="10" fill="#172033" stroke="#334155" stroke-width="1"/>
+  <text x="180" y="353" text-anchor="middle" class="font" fill="#94a3b8" font-size="12">감시 데몬 실시간 CPU</text>
+  <text x="180" y="374" text-anchor="middle" class="font" fill="#38bdf8" font-size="16" font-weight="700">0.0% (이벤트 대기)</text>
+
+  <rect x="340" y="332" width="280" height="52" rx="10" fill="#172033" stroke="#334155" stroke-width="1"/>
+  <text x="480" y="353" text-anchor="middle" class="font" fill="#94a3b8" font-size="12">감시 데몬 메모리 점유</text>
+  <text x="480" y="374" text-anchor="middle" class="font" fill="#34d399" font-size="16" font-weight="700">~7MB (RSS 28MB)</text>
+
+  <rect x="640" y="332" width="280" height="52" rx="10" fill="#172033" stroke="#334155" stroke-width="1"/>
+  <text x="780" y="353" text-anchor="middle" class="font" fill="#94a3b8" font-size="12">복귀 지연 시간</text>
+  <text x="780" y="374" text-anchor="middle" class="font" fill="#fbbf24" font-size="16" font-weight="700">0초 (클릭 즉시 -B 복구)</text>
+</svg>
