@@ -83,11 +83,35 @@ cd msw-bg-throttle
 # 로그 최근 30줄 보기
 ./control.sh logs
 
-# 자동 실행(LaunchAgent) 완전 제거 (소스 폴더는 유지됨)
+# 서비스 중지 및 자동 실행 등록 해제
 ./control.sh uninstall
 ```
 
 로그는 `~/Library/Logs/msw-bg-throttle.log`에 저장합니다. 1 MiB를 넘기기 전에 현재 파일을 `msw-bg-throttle.log.1`로 옮기고 새 파일에 기록합니다. 이전 파일은 한 개만 보관합니다.
+
+---
+
+## 원클릭 삭제
+
+클론 폴더에서 아래 명령 중 하나를 실행하세요.
+
+```bash
+# 서비스 중지, plist·로그·빌드 파일 삭제
+./uninstall.sh
+
+# 위 항목과 함께 클론 폴더 전체 삭제
+./uninstall.sh --all
+```
+
+`--all`은 클론 폴더 안의 수정 사항과 별도로 저장한 파일도 함께 삭제합니다.
+
+폴더를 이미 지웠다면 다음 한 줄로 남은 서비스, plist, 로그를 정리할 수 있습니다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/YSoung99/msw-bg-throttle/main/uninstall.sh | bash
+```
+
+`./control.sh uninstall`은 데몬을 중지하고 plist만 제거합니다. 로그와 빌드 파일까지 지우려면 `./uninstall.sh`를 사용하세요.
 
 ---
 
@@ -100,13 +124,6 @@ cd msw-bg-throttle
 ### Q. `status`에서 `PRI`는 무엇인가요?
 
 `ps`가 보고한 현재 우선순위입니다. M4 측정에서 게임 본체는 절전 중 `4`, 복원 후 `97`이었습니다. 값은 실행 환경과 게임 상태에 따라 달라질 수 있습니다. 최근 로그에서 데몬의 정책 적용 결과를 함께 확인할 수 있습니다.
-
-### Q. 완전히 삭제하려면 어떻게 하나요?
-```bash
-./control.sh uninstall
-cd ..
-rm -rf msw-bg-throttle
-```
 
 ---
 
