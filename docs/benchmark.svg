@@ -11,7 +11,7 @@
 
   <!-- Header -->
   <text x="480" y="50" text-anchor="middle" class="font" fill="#f8fafc" font-size="22" font-weight="700">Apple M4 실측 비교 (백그라운드 상태 · 2초 샘플)</text>
-  <text x="480" y="75" text-anchor="middle" class="font" fill="#94a3b8" font-size="13">백그라운드 전환 시 P-코어에서 저전력 E-코어로 이동해 명령어 처리량과 클럭 수가 절반 이하로 떨어집니다</text>
+  <text x="480" y="75" text-anchor="middle" class="font" fill="#94a3b8" font-size="13">같은 백그라운드 상태에서 taskpolicy -b 적용 전후의 명령어와 사이클 수를 비교했습니다</text>
 
   <!-- Legend -->
   <rect x="312" y="92" width="14" height="14" rx="3" fill="#64748b"/>
@@ -57,7 +57,7 @@
 
   <rect x="260" y="290" width="440" height="14" rx="7" fill="#1e293b"/>
   <rect x="260" y="290" width="24" height="14" rx="7" fill="#10b981"/>
-  <text x="296" y="302" class="font" fill="#6ee7b7" font-size="12.5" font-weight="700">4 (E-코어 전용 · 최저 우선순위)</text>
+  <text x="296" y="302" class="font" fill="#6ee7b7" font-size="12.5" font-weight="700">4 (백그라운드 우선순위)</text>
 
   <!-- Bottom Summary Cards -->
   <rect x="40" y="332" width="280" height="52" rx="10" fill="#172033" stroke="#334155" stroke-width="1"/>
@@ -69,6 +69,6 @@
   <text x="480" y="374" text-anchor="middle" class="font" fill="#34d399" font-size="16" font-weight="700">~7MB (RSS 28MB)</text>
 
   <rect x="640" y="332" width="280" height="52" rx="10" fill="#172033" stroke="#334155" stroke-width="1"/>
-  <text x="780" y="353" text-anchor="middle" class="font" fill="#94a3b8" font-size="12">복귀 지연 시간</text>
-  <text x="780" y="374" text-anchor="middle" class="font" fill="#fbbf24" font-size="16" font-weight="700">0초 (클릭 즉시 -B 복구)</text>
+  <text x="780" y="353" text-anchor="middle" class="font" fill="#94a3b8" font-size="12">복귀 동작</text>
+  <text x="780" y="374" text-anchor="middle" class="font" fill="#fbbf24" font-size="16" font-weight="700">활성화 알림에서 -B 실행</text>
 </svg>

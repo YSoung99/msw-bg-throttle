@@ -8,16 +8,6 @@ BIN_PATH="$SCRIPT_DIR/msw-bg-throttle"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_PATH="$LAUNCH_AGENTS_DIR/${LABEL}.plist"
 LOGS_DIR="$HOME/Library/Logs"
-LOG_PATH="$LOGS_DIR/msw-bg-throttle.log"
-
-xml_escape() {
-  local s="$1"
-  s="${s//&/&amp;}"
-  s="${s//</&lt;}"
-  s="${s//>/&gt;}"
-  printf '%s' "$s"
-}
-
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "오류: macOS 전용 도구입니다." >&2
   exit 1
@@ -35,41 +25,32 @@ if [[ ! -f "$SRC_PATH" ]]; then
   exit 1
 fi
 
-echo "1/4 Swift 데몬 컴파일 중..."
-swiftc -O -swift-version 5 "$SRC_PATH" -o "$BIN_PATH"
-chmod +x "$SCRIPT_DIR/control.sh"
+mkdir -p "$LAUNCH_AGENTS_DIR" "$LOGS_DIR"
+tmp_bin=""
+tmp_plist=""
+cleanup() {
+  if [[ -n "$tmp_bin" ]]; then rm -f "$tmp_bin"; fi
+  if [[ -n "$tmp_plist" ]]; then rm -f "$tmp_plist"; fi
+}
+trap cleanup EXIT
+
+echo "1/4 Swift 데몬 컴파일 중 (swiftc -O -swift-version 5)..."
+tmp_bin="$(mktemp "${BIN_PATH}.XXXXXX")"
+swiftc -O -swift-version 5 "$SRC_PATH" -o "$tmp_bin"
 
 echo "2/4 LaunchAgent 등록 파일 생성 중..."
-mkdir -p "$LAUNCH_AGENTS_DIR" "$LOGS_DIR"
+tmp_plist="$(mktemp "${PLIST_PATH}.XXXXXX")"
+/usr/bin/plutil -create xml1 "$tmp_plist"
+/usr/bin/plutil -insert Label -string "$LABEL" "$tmp_plist"
+/usr/bin/plutil -insert ProgramArguments -array "$tmp_plist"
+/usr/bin/plutil -insert ProgramArguments.0 -string "$BIN_PATH" "$tmp_plist"
+/usr/bin/plutil -insert RunAtLoad -bool YES "$tmp_plist"
+/usr/bin/plutil -insert KeepAlive -bool YES "$tmp_plist"
 
-ESCAPED_BIN="$(xml_escape "$BIN_PATH")"
-ESCAPED_LOG="$(xml_escape "$LOG_PATH")"
+echo "3/4 plist 문법 검증 및 설치 중..."
+/usr/bin/plutil -lint "$tmp_plist"
+mv -f "$tmp_bin" "$BIN_PATH"
+mv -f "$tmp_plist" "$PLIST_PATH"
 
-cat > "$PLIST_PATH" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${ESCAPED_BIN}</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>${ESCAPED_LOG}</string>
-  <key>StandardErrorPath</key>
-  <string>${ESCAPED_LOG}</string>
-</dict>
-</plist>
-EOF
-
-echo "3/4 plist 문법 검증 중..."
-plutil -lint "$PLIST_PATH"
-
-echo "4/4 LaunchAgent 시작 및 상태 확인 중..."
-"$SCRIPT_DIR/control.sh" start
+echo "4/4 LaunchAgent 다시 불러오기 및 상태 확인 중..."
+"$SCRIPT_DIR/control.sh" restart

@@ -8,12 +8,16 @@ final class MSWThrottleController {
         case background
     }
 
-    private let taskPolicyPath = "/usr/sbin/taskpolicy"
+    private let taskPolicyURL = URL(fileURLWithPath: "/usr/sbin/taskpolicy")
     private let targetBundleID = "com.nexon.mod.inhouse"
     private let targetExeSuffix = "/MapleStory Worlds.app/Contents/MacOS/MapleStory Worlds"
     private let backgroundDebounceSeconds: TimeInterval = 1.0
     private let minimizePollSeconds: TimeInterval = 3.0
 
+    private let logPath = NSHomeDirectory() + "/Library/Logs/msw-bg-throttle.log"
+    private let logLimit = 1_048_576
+
+    private var apps: [pid_t: NSRunningApplication] = [:]
     private var appliedMode: [pid_t: Mode] = [:]
     private var pendingBackgroundWork: [pid_t: DispatchWorkItem] = [:]
     private var activeMinimizeTimer: DispatchSourceTimer?
@@ -29,46 +33,68 @@ final class MSWThrottleController {
     func start() {
         setupSignalHandlers()
         setupWorkspaceObservers()
-        log("msw-bg-throttle started (pid=\(ProcessInfo.processInfo.processIdentifier))")
-        evaluateAll(reason: "startup", immediateBackground: true, allowWindowCheckWhenActive: true)
+        reconcileRunningApps(reason: "startup")
+        log("msw-bg-throttle ready (pid=\(ProcessInfo.processInfo.processIdentifier))")
     }
 
     private func log(_ message: String) {
         let ts = dateFormatter.string(from: Date())
-        print("[\(ts)] \(message)")
+        let line = "[\(ts)] \(message)\n"
+        let data = Data(line.utf8)
+        guard data.count <= logLimit else { return }
+
+        do {
+            var file = try openLog()
+            if try file.seekToEnd() + UInt64(data.count) > UInt64(logLimit) {
+                try file.close()
+                guard rename(logPath, logPath + ".1") == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                file = try openLog()
+            }
+            try file.write(contentsOf: data)
+            try file.close()
+        } catch {
+            NSLog("msw-bg-throttle log write failed: %@", error.localizedDescription)
+        }
+    }
+
+    private func openLog() throws -> FileHandle {
+        let fd = open(logPath, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     private func isMapleStoryWorlds(_ app: NSRunningApplication) -> Bool {
         if app.bundleIdentifier == targetBundleID {
             return true
         }
-        if let path = app.executableURL?.path, path.hasSuffix(targetExeSuffix) {
-            return true
+        guard let url = app.executableURL, url.lastPathComponent == "MapleStory Worlds" else {
+            return false
         }
-        return false
+        return url.path.hasSuffix(targetExeSuffix)
     }
 
-    private func runningMSWApps() -> [NSRunningApplication] {
-        NSWorkspace.shared.runningApplications.filter { !$0.isTerminated && isMapleStoryWorlds($0) }
+    private func isActive(_ app: NSRunningApplication) -> Bool {
+        app.isActive && !app.isHidden && !app.isTerminated
     }
 
     private func hasVisibleMainWindow(pid: pid_t) -> Bool {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return false
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else {
+            // Keep normal priority if WindowServer is unavailable.
+            return true
         }
-        for win in windows {
-            guard let ownerPID = win[kCGWindowOwnerPID as String] as? Int32, ownerPID == pid else {
+        for case let window as NSDictionary in windows as NSArray {
+            guard window[kCGWindowOwnerPID] as? pid_t == pid,
+                  window[kCGWindowLayer] as? Int == 0,
+                  let bounds = window[kCGWindowBounds] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else {
                 continue
             }
-            let layer = (win[kCGWindowLayer as String] as? Int) ?? -1
-            guard layer == 0 else {
-                continue
-            }
-            if let boundsDict = win[kCGWindowBounds as String] as? NSDictionary,
-               let rect = CGRect(dictionaryRepresentation: boundsDict),
-               rect.width >= 100,
-               rect.height >= 100 {
+            if rect.width >= 100, rect.height >= 100 {
                 return true
             }
         }
@@ -77,104 +103,134 @@ final class MSWThrottleController {
 
     private func setupWorkspaceObservers() {
         let nc = NSWorkspace.shared.notificationCenter
-
-        let foregroundTriggers: [(NSNotification.Name, String)] = [
-            (NSWorkspace.didActivateApplicationNotification, "activated"),
-            (NSWorkspace.didUnhideApplicationNotification, "unhidden"),
-            (NSWorkspace.activeSpaceDidChangeNotification, "space-changed")
+        let appEvents: [NSNotification.Name] = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didDeactivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification,
+            NSWorkspace.didUnhideApplicationNotification,
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification
         ]
 
-        for (name, label) in foregroundTriggers {
-            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.evaluateAll(reason: label, immediateBackground: false, allowWindowCheckWhenActive: false)
+        for name in appEvents {
+            let observer = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                    return
+                }
+                self?.handleAppEvent(name, app: app)
             }
-            observers.append(obs)
+            observers.append(observer)
         }
 
-        let backgroundTriggers: [(NSNotification.Name, String)] = [
-            (NSWorkspace.didDeactivateApplicationNotification, "deactivated"),
-            (NSWorkspace.didHideApplicationNotification, "hidden"),
-            (NSWorkspace.didLaunchApplicationNotification, "launched"),
-            (NSWorkspace.didTerminateApplicationNotification, "terminated")
-        ]
+        observers.append(nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            self?.checkActiveWindow(reason: "space-changed")
+        })
+        observers.append(nc.addObserver(forName: NSWorkspace.didWakeNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            self?.reconcileRunningApps(reason: "wake", force: true)
+        })
+    }
 
-        for (name, label) in backgroundTriggers {
-            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                guard let self = self else { return }
-                if name == NSWorkspace.didLaunchApplicationNotification || name == NSWorkspace.didTerminateApplicationNotification {
-                    if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                       !self.isMapleStoryWorlds(app) {
-                        return
-                    }
-                }
-                self.evaluateAll(reason: label, immediateBackground: false, allowWindowCheckWhenActive: false)
-            }
-            observers.append(obs)
+    private func handleAppEvent(_ name: NSNotification.Name, app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        if name == NSWorkspace.didLaunchApplicationNotification {
+            guard !app.isTerminated, isMapleStoryWorlds(app) else { return }
+            apps[pid] = app
+        }
+        guard apps[pid] != nil else { return }
+
+        switch name {
+        case NSWorkspace.didTerminateApplicationNotification:
+            forgetApp(pid: pid)
+            refreshMinimizeTimer()
+        case NSWorkspace.didHideApplicationNotification, NSWorkspace.didDeactivateApplicationNotification:
+            let reason = name == NSWorkspace.didHideApplicationNotification ? "hidden" : "deactivated"
+            scheduleBackground(pid: pid, reason: reason)
+            refreshMinimizeTimer(excluding: pid)
+        case NSWorkspace.didActivateApplicationNotification:
+            // The activation notification can arrive before WindowServer updates its list.
+            restoreForeground(pid: pid, reason: "activated")
+            startMinimizeTimer()
+        default:
+            let reason = name == NSWorkspace.didLaunchApplicationNotification ? "launched" : "unhidden"
+            evaluate(app, reason: reason)
+            refreshMinimizeTimer()
         }
     }
 
-    private func evaluateAll(reason: String, immediateBackground: Bool, allowWindowCheckWhenActive: Bool) {
-        let apps = runningMSWApps()
-        let activePIDs = Set(apps.map { $0.processIdentifier })
-
-        // Prune exited PIDs
-        for pid in Array(appliedMode.keys) where !activePIDs.contains(pid) {
-            appliedMode.removeValue(forKey: pid)
+    private func reconcileRunningApps(reason: String, force: Bool = false) {
+        // Only startup and wake need a full workspace snapshot.
+        let oldPIDs = Array(apps.keys)
+        apps = [:]
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated && isMapleStoryWorlds(app) {
+            apps[app.processIdentifier] = app
         }
-        for pid in Array(pendingBackgroundWork.keys) where !activePIDs.contains(pid) {
-            pendingBackgroundWork[pid]?.cancel()
-            pendingBackgroundWork.removeValue(forKey: pid)
+        for pid in oldPIDs where apps[pid] == nil {
+            forgetApp(pid: pid)
         }
+        for app in apps.values {
+            evaluate(app, reason: reason, immediate: true, force: force)
+        }
+        refreshMinimizeTimer()
+    }
 
-        var anyMSWActiveAndVisible = false
+    private func forgetApp(pid: pid_t) {
+        apps.removeValue(forKey: pid)
+        appliedMode.removeValue(forKey: pid)
+        cancelPendingBackground(pid: pid)
+    }
 
-        for app in apps {
-            let pid = app.processIdentifier
-            let isFront = app.isActive && !app.isHidden
+    private func evaluate(_ app: NSRunningApplication, reason: String, immediate: Bool = false, force: Bool = false) {
+        let pid = app.processIdentifier
+        if isActive(app), hasVisibleMainWindow(pid: pid) {
+            restoreForeground(pid: pid, reason: reason, force: force)
+        } else if immediate {
+            cancelPendingBackground(pid: pid)
+            applyPolicy(pid: pid, mode: .background, reason: reason, force: force)
+        } else {
+            scheduleBackground(pid: pid, reason: reason)
+        }
+    }
 
-            if isFront {
-                anyMSWActiveAndVisible = true
-                if allowWindowCheckWhenActive && !hasVisibleMainWindow(pid: pid) {
-                    if immediateBackground {
-                        cancelPendingBackground(pid: pid)
-                        applyPolicy(pid: pid, mode: .background, reason: "\(reason)/minimized")
-                    } else {
-                        scheduleBackground(pid: pid, reason: "\(reason)/minimized")
-                    }
-                } else {
-                    cancelPendingBackground(pid: pid)
-                    applyPolicy(pid: pid, mode: .foreground, reason: reason)
-                }
-            } else {
-                if immediateBackground {
-                    cancelPendingBackground(pid: pid)
-                    applyPolicy(pid: pid, mode: .background, reason: reason)
-                } else {
-                    scheduleBackground(pid: pid, reason: reason)
+    private func restoreForeground(pid: pid_t, reason: String, force: Bool = false) {
+        cancelPendingBackground(pid: pid)
+        applyPolicy(pid: pid, mode: .foreground, reason: reason, force: force)
+    }
+
+    private func checkActiveWindow(reason: String) {
+        // macOS has at most one active target app. Skip Quartz when the game is in the background.
+        guard let app = apps.values.first(where: isActive) else {
+            if activeMinimizeTimer != nil {
+                for app in apps.values where !app.isTerminated {
+                    scheduleBackground(pid: app.processIdentifier, reason: reason)
                 }
             }
+            stopMinimizeTimer()
+            return
         }
+        evaluate(app, reason: reason)
+        startMinimizeTimer()
+    }
 
-        if anyMSWActiveAndVisible {
-            startMinimizeTimerIfNeeded(resetIfRunning: !allowWindowCheckWhenActive)
+    private func refreshMinimizeTimer(excluding pid: pid_t? = nil) {
+        if apps.values.contains(where: { $0.processIdentifier != pid && isActive($0) }) {
+            startMinimizeTimer()
         } else {
             stopMinimizeTimer()
         }
     }
 
-    private func startMinimizeTimerIfNeeded(resetIfRunning: Bool) {
-        if activeMinimizeTimer != nil && !resetIfRunning {
-            return
-        }
-        stopMinimizeTimer()
+    private func startMinimizeTimer() {
+        guard activeMinimizeTimer == nil else { return }
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + minimizePollSeconds, repeating: minimizePollSeconds, leeway: .milliseconds(250))
         timer.setEventHandler { [weak self] in
-            self?.evaluateAll(reason: "minimize-check", immediateBackground: false, allowWindowCheckWhenActive: true)
+            self?.checkActiveWindow(reason: "minimize-check")
         }
-        timer.resume()
         activeMinimizeTimer = timer
+        timer.resume()
     }
 
     private func stopMinimizeTimer() {
@@ -200,10 +256,10 @@ final class MSWThrottleController {
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.pendingBackgroundWork.removeValue(forKey: pid)
-            guard let app = self.runningMSWApps().first(where: { $0.processIdentifier == pid }) else {
+            guard let app = self.apps[pid], !app.isTerminated else {
                 return
             }
-            let stillForeground = app.isActive && !app.isHidden && self.hasVisibleMainWindow(pid: pid)
+            let stillForeground = self.isActive(app) && self.hasVisibleMainWindow(pid: pid)
             if !stillForeground {
                 self.applyPolicy(pid: pid, mode: .background, reason: reason)
             }
@@ -213,14 +269,14 @@ final class MSWThrottleController {
     }
 
     @discardableResult
-    private func applyPolicy(pid: pid_t, mode: Mode, reason: String) -> Bool {
-        if appliedMode[pid] == mode {
+    private func applyPolicy(pid: pid_t, mode: Mode, reason: String, force: Bool = false) -> Bool {
+        if !force && appliedMode[pid] == mode {
             return true
         }
 
         let flag = (mode == .background) ? "-b" : "-B"
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: taskPolicyPath)
+        process.executableURL = taskPolicyURL
         process.arguments = [flag, "-p", "\(pid)"]
 
         let errPipe = Pipe()
@@ -229,18 +285,18 @@ final class MSWThrottleController {
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             log("ERROR running taskpolicy \(flag) -p \(pid) (\(reason)): \(error.localizedDescription)")
             return false
         }
 
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
         if process.terminationStatus == 0 {
             appliedMode[pid] = mode
             log("PID \(pid) -> \(mode.rawValue) (\(flag)) [\(reason)]")
             return true
         } else {
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             log("ERROR taskpolicy \(flag) -p \(pid) exited \(process.terminationStatus) [\(reason)]: \(errText)")
             return false
@@ -266,26 +322,17 @@ final class MSWThrottleController {
         }
         pendingBackgroundWork.removeAll()
 
-        let runningPIDs = Set(runningMSWApps().map { $0.processIdentifier })
-        let trackedBGPIDs = appliedMode.compactMap { (pid, mode) -> pid_t? in
-            mode == .background ? pid : nil
-        }
-        let pidsToRestore = Set(trackedBGPIDs).union(runningPIDs)
-
-        for pid in pidsToRestore {
-            if runningPIDs.contains(pid) {
-                appliedMode[pid] = .background
-                _ = applyPolicy(pid: pid, mode: .foreground, reason: "shutdown-sig\(signalNumber)")
+        var restored = true
+        for (pid, app) in apps where !app.isTerminated && appliedMode[pid] == .background {
+            if !applyPolicy(pid: pid, mode: .foreground, reason: "shutdown-sig\(signalNumber)") {
+                restored = false
             }
         }
 
-        log("Restored normal priority and exiting (signal=\(signalNumber))")
-        exit(0)
+        log("Exiting (signal=\(signalNumber), background policy restored=\(restored))")
+        exit(restored ? 0 : 1)
     }
 }
-
-setbuf(stdout, nil)
-setbuf(stderr, nil)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)

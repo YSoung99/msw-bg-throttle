@@ -8,16 +8,24 @@ BIN_PATH="$SCRIPT_DIR/msw-bg-throttle"
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/msw-bg-throttle.log"
 
+SERVICE="$DOMAIN/$LABEL"
+
+agent_loaded() {
+  launchctl print "$SERVICE" >/dev/null 2>&1
+}
+
 get_daemon_pid() {
-  local pid=""
-  pid="$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk -F'= ' '/^[[:space:]]*pid = /{print $2; exit}' || true)"
-  if [[ -z "$pid" ]]; then
-    pid="$(pgrep -f "^${BIN_PATH}$" | head -n 1 || true)"
-  fi
-  echo "$pid"
+  launchctl print "$SERVICE" 2>/dev/null | awk -F'= ' '
+    /^[[:space:]]*pid = [0-9]+$/ && !found { print $2; found = 1 }
+  ' || true
 }
 
 cmd_start() {
+  if agent_loaded; then
+    echo "msw-bg-throttle가 이미 등록되어 있습니다."
+    cmd_status
+    return
+  fi
   if [[ ! -f "$PLIST_PATH" ]]; then
     echo "오류: LaunchAgent 파일이 없습니다: $PLIST_PATH" >&2
     echo "먼저 ./install.sh 를 실행해 설치해 주세요." >&2
@@ -28,54 +36,74 @@ cmd_start() {
     echo "먼저 ./install.sh 를 실행해 빌드해 주세요." >&2
     exit 1
   fi
-  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
   launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
-  sleep 1.5
-  echo "msw-bg-throttle 시작됨"
+
+  local pid attempt
+  for ((attempt = 0; attempt < 25; attempt++)); do
+    pid="$(get_daemon_pid)"
+    if [[ -n "$pid" ]] && ps -p "$pid" >/dev/null 2>&1 &&
+       tail -n 10 "$LOG_PATH" 2>/dev/null | grep -F "msw-bg-throttle ready (pid=$pid)" >/dev/null; then
+      echo "msw-bg-throttle 시작됨"
+      cmd_status
+      return
+    fi
+    sleep 0.2
+  done
+  echo "오류: LaunchAgent가 등록됐지만 데몬 초기화 로그를 확인하지 못했습니다." >&2
   cmd_status
+  return 1
 }
 
 cmd_stop() {
-  if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
-    launchctl bootout "$DOMAIN/$LABEL"
-    sleep 0.5
-    echo "msw-bg-throttle 중지됨 (메이플스토리 월드 우선순위 자동 복구)"
-  else
-    echo "msw-bg-throttle 는 현재 실행 중이 아닙니다."
+  if ! agent_loaded; then
+    echo "msw-bg-throttle는 현재 등록되어 있지 않습니다."
+    return
   fi
+
+  local pid attempt
+  pid="$(get_daemon_pid)"
+  launchctl bootout "$SERVICE"
+  for ((attempt = 0; attempt < 25; attempt++)); do
+    if [[ -z "$pid" ]] || ! ps -p "$pid" >/dev/null 2>&1; then
+      echo "msw-bg-throttle 중지됨"
+      return
+    fi
+    sleep 0.2
+  done
+  echo "오류: 데몬 종료를 확인하지 못했습니다." >&2
+  return 1
 }
 
 cmd_restart() {
   cmd_stop
-  sleep 0.5
   cmd_start
 }
 
 cmd_status() {
-  local dpid
+  local dpid stats msw_status
   dpid="$(get_daemon_pid)"
-  if [[ -n "$dpid" ]] && ps -p "$dpid" >/dev/null 2>&1; then
-    local stats
-    stats="$(ps -p "$dpid" -o pid=,pcpu=,rss=,state= | awk '{printf "PID=%s CPU=%s%% MEM=%.1fMB STATE=%s", $1, $2, $3/1024, $4}')"
+  stats=""
+  if [[ -n "$dpid" ]]; then
+    stats="$(ps -p "$dpid" -o pid=,pcpu=,rss=,state= | awk '
+      { printf "PID=%s CPU=%s%% RSS=%.1fMB STATE=%s", $1, $2, $3/1024, $4 }
+    ' || true)"
+  fi
+  if [[ -n "$stats" ]]; then
     echo "데몬 상태: 실행 중 ($stats)"
+  elif agent_loaded; then
+    echo "데몬 상태: 등록됨 (실행 중인 프로세스 없음)"
   else
     echo "데몬 상태: 중지됨"
   fi
 
-  local msw_pids
-  msw_pids="$(pgrep -f "MapleStory Worlds.app/Contents/MacOS/MapleStory Worlds" || true)"
-  if [[ -n "$msw_pids" ]]; then
-    while IFS= read -r mpid; do
-      [[ -z "$mpid" ]] && continue
-      local pri cpu rss mode_desc
-      read -r pri cpu rss < <(ps -p "$mpid" -o pri=,pcpu=,rss=)
-      if [[ "$pri" -le 10 ]]; then
-        mode_desc="백그라운드 절전 중 (taskpolicy -b)"
-      else
-        mode_desc="일반 성능 모드 (taskpolicy -B)"
-      fi
-      echo "메이플스토리 월드: PID=$mpid PRI=$pri CPU=${cpu}% MEM=$((rss / 1024))MB -> $mode_desc"
-    done <<< "$msw_pids"
+  msw_status="$(ps -axo pid=,pri=,pcpu=,rss=,comm= | awk '
+    /\/MapleStory Worlds[.]app\/Contents\/MacOS\/MapleStory Worlds$/ {
+      mode = ($2 <= 10) ? "낮은 우선순위" : "일반 우선순위"
+      printf "메이플스토리 월드: PID=%s PRI=%s CPU=%s%% RSS=%.1fMB (%s)\n", $1, $2, $3, $4/1024, mode
+    }
+  ')"
+  if [[ -n "$msw_status" ]]; then
+    printf "%s\n" "$msw_status"
   else
     echo "메이플스토리 월드: 실행 중이지 않음"
   fi
